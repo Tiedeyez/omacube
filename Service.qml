@@ -70,6 +70,43 @@ Item {
     return typeof v === "number" && isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : fallback
   }
   readonly property int renderWidth: setting("renderWidth", defaultRenderWidth, 0, 16384)
+  // textureBudget, in MiB: the most graphics memory the background's own
+  // full-size textures may take, over every screen together. Each screen keeps
+  // seven of them (the canvas, and three rest caches that each read themselves
+  // and so hold two), all at the render size. A large or supersampled render
+  // on several screens could ask for gigabytes and fail to allocate, leaving a
+  // broken background. So the render size is brought down, per screen, until
+  // seven textures fit this screen's share: smooth mode renders fewer pixels
+  // across, pixel art uses a larger art pixel. The default leaves a 4K screen,
+  // or 6K supersampling on one ultrawide, exactly as it was.
+  readonly property int textureBudget: setting("textureBudget", 1024, 64, 16384)
+  readonly property int texturesPerScreen: 7
+  // canvas mipmaps add a third to one of the seven when supersampling
+  readonly property real texturePixelLimit: textureBudget * 1048576
+    / (4 * (texturesPerScreen + 1 / 3) * Math.max(1, Quickshell.screens.length))
+  // The size to render at: what was asked for, or the largest size of the same
+  // shape that fits `limit` pixels. For pixel art the art pixel grows by whole
+  // screen pixels instead, so the edges stay hard. Returns [texW, texH, artPixel].
+  function fitRender(screenW, screenH, wantWidth, artPixel, limit) {
+    var w, h
+    if (artPixel > 0) {
+      var p = artPixel
+      for (var i = 0; i < 64; i++) {
+        w = Math.max(2, Math.ceil(screenW / p)); h = Math.max(2, Math.ceil(screenH / p))
+        if (w * h <= limit && w <= 16384 && h <= 16384) break
+        p++
+      }
+      return [w, h, p]
+    }
+    w = Math.max(2, wantWidth > 0 ? wantWidth : Math.round(screenW))
+    h = Math.max(2, Math.round(w * screenH / Math.max(1, screenW)))
+    var s = Math.min(1, Math.sqrt(limit / (w * h)), 16384 / w, 16384 / h)
+    if (s < 1) {
+      w = Math.max(2, Math.floor(w * s))
+      h = Math.max(2, Math.round(w * screenH / Math.max(1, screenW)))
+    }
+    return [w, h, 0]
+  }
   readonly property int pixelSize: setting("pixelSize", defaultPixelSize, 0, 32)
   readonly property int fps: setting("fps", defaultFps, 1, 60)
   readonly property bool pauseUnderWindows: typeof settings.pauseUnderWindows === "boolean"
@@ -642,12 +679,31 @@ Item {
         readonly property real dpr: panel.devicePixelRatio || 1
         readonly property bool pixelArt: root.pixelSize > 0
         readonly property real screenW: Math.max(1, panel.width * dpr)
-        readonly property int texW: pixelArt ? Math.max(2, Math.ceil(screenW / root.pixelSize))
-                                             : Math.max(2, root.renderWidth > 0 ? root.renderWidth : Math.round(screenW))
-        readonly property int texH: pixelArt ? Math.max(2, Math.ceil(panel.height * dpr / root.pixelSize))
-                                             : Math.max(2, Math.round(texW * panel.height / Math.max(1, panel.width)))
-        width: pixelArt ? texW * root.pixelSize / dpr : panel.width
-        height: pixelArt ? texH * root.pixelSize / dpr : panel.height
+        readonly property real screenH: Math.max(1, panel.height * dpr)
+        // [texW, texH, art pixel], within this screen's share of textureBudget
+        readonly property var fit: root.fitRender(screenW, screenH, root.renderWidth, root.pixelSize, root.texturePixelLimit)
+        readonly property int texW: fit[0]
+        readonly property int texH: fit[1]
+        readonly property int artPixel: fit[2]
+        readonly property int askedW: pixelArt ? Math.max(2, Math.ceil(screenW / root.pixelSize))
+                                               : Math.max(2, root.renderWidth > 0 ? root.renderWidth : Math.round(screenW))
+        readonly property bool reduced: texW < askedW
+        // Said once the layout has settled: while a screen is being set up its
+        // size passes through nonsense values, and a property-change handler
+        // would see half of them updated.
+        function reportReduced() {
+          if (!reduced || panel.width < 16 || panel.height < 16) return
+          console.warn("omacube: " + (panel.modelData ? panel.modelData.name : "screen") + " renders at "
+            + texW + "x" + texH + (pixelArt ? " (art pixel " + artPixel + " instead of " + root.pixelSize + ")"
+                                            : " instead of " + askedW + " across")
+            + " to keep the background within textureBudget (" + root.textureBudget + " MiB over "
+            + Quickshell.screens.length + " screen(s))")
+        }
+        Timer { id: reducedSettle; interval: 1500; onTriggered: canvas.reportReduced() }
+        onReducedChanged: reducedSettle.restart()
+        onTexWChanged: if (reduced) reducedSettle.restart()
+        width: pixelArt ? texW * artPixel / dpr : panel.width
+        height: pixelArt ? texH * artPixel / dpr : panel.height
         anchors.centerIn: parent
         layer.enabled: true
         layer.smooth: !pixelArt                 // nearest-neighbour upscale for pixel art

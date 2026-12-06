@@ -119,6 +119,7 @@ Add any of these to the plugin's own entry in `~/.config/omarchy/shell.json`. Th
 ```
 
 - `renderWidth` (default 0) sets how many pixels across the background renders before it is scaled to your screen. 0 renders at your screen's own resolution; 6144 renders at 6K for cleaner edges, at about three times the power.
+- `textureBudget` (default 1024, in MiB) caps the graphics memory the background's full-size textures may take over all your screens together. Each screen keeps seven of them at the render size, so a large or supersampled render on several screens could ask for more than the card can give. When the seven would not fit a screen's share, that screen renders smaller (smooth mode: fewer pixels across; pixel art: a larger art pixel) and says so once in the shell's log. The default leaves a 4K screen, or 6K supersampling on one ultrawide, exactly as it was; raise it if you have the memory and want every pixel.
 - `pixelSize` (default 0) switches to pixel art when above 0: each art pixel covers that many screen pixels, with hard edges in your theme's exact colours.
 - `fps` (default 24) sets how many times a second the background redraws.
 - `cubeSizes` (default true): every 2.5 minutes the cubes change size, anywhere from 3x3x3 to 17x17x17, in a wave that shrinks them away and grows them back. false keeps them 3x3x3.
